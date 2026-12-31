@@ -6,5 +6,11 @@
   "platformAutomerge": true,
   "vulnerabilityAlerts": {
     "automerge": true
+  },
+  "minimumReleaseAgePackageManagerSync": true,
+  "lockFileMaintenance": {
+    "description": "Security updates only cover packages listed in package.json. A weekly lockfile refresh brings fixes for the packages those depend on.",
+    "enabled": true,
+    "minimumReleaseAge": "3 days"
   }
 }
