@@ -13,6 +13,14 @@ type Dictionary = {
   };
   chat: {
     start: string;
+    errors: Record<
+      | "message_too_long"
+      | "conversation_too_long"
+      | "visitor_limit"
+      | "daily_limit"
+      | "generic",
+      string
+    >;
   };
   navbar: {
     experience: string;

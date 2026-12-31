@@ -57,6 +57,11 @@ COPY --from=builder /app/.next/static ./.next/static
 # Set correct permissions
 RUN chown -R nextjs:nodejs /app
 
+# Keeps the chatbot's daily total across restarts and image updates
+ENV CHAT_STATE_DIR=/data
+RUN mkdir /data && chown nextjs:nodejs /data
+VOLUME /data
+
 USER nextjs
 
 EXPOSE 3000
