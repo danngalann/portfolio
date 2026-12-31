@@ -82,13 +82,15 @@ test("stops reading a body that is too large", async () => {
     new Request("http://localhost", { method: "POST", body, duplex: "half" });
   assert.equal(await readLimitedBody(request("ñ")), "ñ");
   let pulled = 0;
-  const endless = new ReadableStream({
+  // Ends after 10 MB: if the limit breaks, this must fail, not fill the memory.
+  const large = new ReadableStream({
     pull(controller) {
       pulled += 1;
+      if (pulled > 160) return controller.close();
       controller.enqueue(new Uint8Array(64 * 1024));
     },
   });
-  assert.equal(await readLimitedBody(request(endless)), null);
+  assert.equal(await readLimitedBody(request(large)), null);
   assert.ok(pulled <= MAX_BODY_BYTES / (64 * 1024) + 3);
 });
 
@@ -108,6 +110,15 @@ test("limits each visitor per ten minutes and per day", () => {
   // Still counted after the date changes, until a full day has passed.
   assert.equal(limiter.take("a", NOON + 13 * HOUR).error, "visitor_limit");
   assert.equal(limiter.take("a", NOON + 24 * HOUR), null);
+});
+
+test("forgets visitors whose questions no longer count", () => {
+  const limiter = new ChatLimiter(newFile(), 1000);
+  for (const visitor of ["a", "b"]) limiter.take(visitor, NOON);
+  limiter.take("c", NOON + 13 * HOUR);
+  assert.deepEqual([...limiter.visitors.keys()], ["a", "b", "c"]);
+  limiter.take("d", NOON + 36 * HOUR);
+  assert.deepEqual([...limiter.visitors.keys()], ["c", "d"]);
 });
 
 test("limits the daily total for all visitors together", () => {

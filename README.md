@@ -17,7 +17,8 @@ numbers are in `app/lib/chat-limits.ts`.
 - One visitor: 10 questions per 10 minutes and 30 per 24 hours. Kept in memory,
   so a restart clears them.
 - One question: 1,000 characters. One conversation: 10 questions and 30,000
-  characters. One answer: 4,000 characters.
+  characters. One answer: 4,000 characters, and 4,000 tokens including any
+  hidden reasoning. The model stops when the visitor leaves.
 - Everybody together: 200 questions per UTC day. `CHAT_DAILY_LIMIT` in the
   runtime environment changes it, and `0` closes the chat. The count is saved in
   the `/data` volume, so it survives restarts and image updates.

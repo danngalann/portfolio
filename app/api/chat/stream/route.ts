@@ -6,6 +6,7 @@ import {
   ChatLimiter,
   type LimitError,
   MAX_ANSWER_CHARS,
+  MAX_ANSWER_TOKENS,
   type RequestError,
   dailyLimitFrom,
   parseConversation,
@@ -177,6 +178,7 @@ export async function POST(req: Request) {
       apiKey: process.env.OPENROUTER_API_KEY,
     },
     streaming: true,
+    maxTokens: MAX_ANSWER_TOKENS,
   });
 
   // RAG-augmented system message
@@ -199,22 +201,36 @@ export async function POST(req: Request) {
   const chat_history = [systemMessage, ...messages];
 
   // Stops the paid request when the visitor leaves or the answer is too long.
+  // Cancelling the response only works once it has started, so req.signal
+  // covers a visitor who leaves before that.
   const upstream = new AbortController();
-  const stream = await model.stream(chat_history, { signal: upstream.signal });
+  const signal = AbortSignal.any([req.signal, upstream.signal]);
+  let stream: Awaited<ReturnType<typeof model.stream>>;
+  try {
+    stream = await model.stream(chat_history, { signal });
+  } catch (error) {
+    if (!req.signal.aborted) throw error;
+    return new NextResponse(null, { status: 499 }); // Nobody is left to read it.
+  }
 
   const encoder = new TextEncoder();
 
   const readable = new ReadableStream({
     async pull(controller) {
       let remaining = MAX_ANSWER_CHARS;
-      for await (const chunk of stream) {
-        const text = chunk.text.slice(0, remaining);
-        controller.enqueue(encoder.encode(text));
-        remaining -= text.length;
-        if (remaining === 0) break;
+      try {
+        for await (const chunk of stream) {
+          const text = chunk.text.slice(0, remaining);
+          controller.enqueue(encoder.encode(text));
+          remaining -= text.length;
+          if (remaining === 0) break;
+        }
+        controller.close();
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      } finally {
+        upstream.abort();
       }
-      controller.close();
-      upstream.abort();
     },
     cancel() {
       upstream.abort();

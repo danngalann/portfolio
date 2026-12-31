@@ -7,6 +7,10 @@ export const MAX_USER_MESSAGE_CHARS = 1_000;
 // Answers come back as conversation history, so the same number caps both the
 // answers we stream and the assistant messages we accept.
 export const MAX_ANSWER_CHARS = 4_000;
+// Sent to the model, because hidden reasoning is billed but never reaches the
+// character count above. Visible text needs far fewer tokens than this; the
+// rest leaves room for a model that reasons first.
+export const MAX_ANSWER_TOKENS = 4_000;
 // Ten questions and the nine answers between them.
 export const MAX_CONVERSATION_MESSAGES = 19;
 export const MAX_CONVERSATION_CHARS = 30_000;
