@@ -9,6 +9,26 @@ argument. For manual builds, pass `--build-arg NEXT_PUBLIC_ENABLE_RAG_CHAT=true`
 when chat should be enabled. API keys and other runtime settings stay in the
 server-only `.env` file and must never be passed as build arguments.
 
+## Chatbot limits
+
+`app/api/chat/stream/route.ts` enforces these before calling any paid API. The
+numbers are in `app/lib/chat-limits.ts`.
+
+- One visitor: 10 questions per 10 minutes and 30 per 24 hours. Kept in memory,
+  so a restart clears them.
+- One question: 1,000 characters. One conversation: 10 questions and 30,000
+  characters. One answer: 4,000 characters, and 4,000 tokens including any
+  hidden reasoning. The model stops when the visitor leaves.
+- Everybody together: 200 questions per UTC day. `CHAT_DAILY_LIMIT` in the
+  runtime environment changes it, and `0` closes the chat. The count is saved in
+  the `/data` volume, so it survives restarts and image updates.
+
+A visitor is identified by the last `X-Forwarded-For` entry, which Caddy always
+overwrites. This only holds if nothing but Caddy can reach port 3000. Never use
+`X-Real-IP` or `Forwarded`: Caddy passes on whatever the visitor sent.
+
+The limits assume a single server process.
+
 ## Getting Started
 
 First, run the development server:

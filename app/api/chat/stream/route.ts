@@ -2,14 +2,38 @@ import { NextResponse } from "next/server";
 import weaviate from "weaviate-client";
 import { ChatOpenAI, OpenAIEmbeddings } from "@langchain/openai";
 import type { Document } from "@langchain/core/documents";
-import { emitTelemetry, requestContext } from "@/app/lib/telemetry";
+import {
+  ChatLimiter,
+  type LimitError,
+  MAX_ANSWER_CHARS,
+  MAX_ANSWER_TOKENS,
+  type RequestError,
+  dailyLimitFrom,
+  parseConversation,
+  readLimitedBody,
+  visitorKey,
+} from "@/app/lib/chat-limits";
+import { clientIp, emitTelemetry, requestContext } from "@/app/lib/telemetry";
+import { defaultLocale, locales } from "@/dictionaries";
 
 const MAX_LOGGED_QUERY_LENGTH = 1000;
+const RETRIEVED_DOCUMENTS = 5;
+
+// Created on first use, not on import, because `next build` imports this file.
+let limiter: ChatLimiter | undefined;
+
+function getLimiter(): ChatLimiter {
+  limiter ??= new ChatLimiter(
+    `${process.env.CHAT_STATE_DIR || ".chat-state"}/daily-total.json`,
+    dailyLimitFrom(process.env.CHAT_DAILY_LIMIT),
+  );
+  return limiter;
+}
 
 function logChatQuery(
   req: Request,
   body: unknown,
-  status: "accepted" | "disabled",
+  status: "accepted" | "disabled" | RequestError | LimitError,
 ) {
   try {
     const { messages, lang } = (body ?? {}) as {
@@ -35,33 +59,57 @@ function logChatQuery(
   }
 }
 
+function parseJson(raw: string | null): unknown {
+  try {
+    return JSON.parse(raw ?? "");
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(req: Request) {
+  const raw = await readLimitedBody(req);
+
   if (process.env.NEXT_PUBLIC_ENABLE_RAG_CHAT !== "true") {
-    logChatQuery(
-      req,
-      await req
-        .clone()
-        .json()
-        .catch(() => null),
-      "disabled",
-    );
+    logChatQuery(req, parseJson(raw), "disabled");
     return NextResponse.json(
       { error: "RAG chat is disabled." },
       { status: 403 },
     );
   }
 
-  const body = await req.json();
-  const { messages, nResults = 5, lang = "en" } = body;
-  logChatQuery(req, body, "accepted");
+  const conversation =
+    raw === null
+      ? { error: "conversation_too_long" as const }
+      : parseConversation(raw);
+  if ("error" in conversation) {
+    logChatQuery(req, null, conversation.error);
+    return NextResponse.json(
+      { error: conversation.error },
+      { status: conversation.error === "invalid_request" ? 400 : 413 },
+    );
+  }
+
+  const { messages } = conversation;
+  const lang =
+    locales.find((locale) => locale === conversation.lang) ?? defaultLocale;
+
+  const refusal = getLimiter().take(visitorKey(clientIp(req.headers)));
+  logChatQuery(req, { messages, lang }, refusal?.error ?? "accepted");
+  if (refusal) {
+    return NextResponse.json(
+      { error: refusal.error },
+      { status: 429, headers: { "Retry-After": String(refusal.retryAfter) } },
+    );
+  }
 
   // Extract latest user message
-  let userQuery = messages[messages.length - 1]?.content ?? "";
+  let userQuery = messages[messages.length - 1].content;
 
   // In a multi-message conversation, extract the first query as well for better context
   if (messages.length > 2) {
     const firstUserMessage = messages.find(
-      (msg: any) => msg.role === "user",
+      (msg) => msg.role === "user",
     )?.content;
     if (firstUserMessage) {
       // Prepend first user message to current query for context
@@ -98,7 +146,7 @@ export async function POST(req: Request) {
   // Perform hybrid search (BM25 + vector search)
   // alpha: 0 = pure BM25, 1 = pure vector, 0.5 = balanced, 0.75 = favor vector
   const response = await collection.query.hybrid(userQuery, {
-    limit: nResults,
+    limit: RETRIEVED_DOCUMENTS,
     returnMetadata: ["score"],
     vector: queryVector,
     alpha: 0.75, // Favors semantic search while still considering keyword matching
@@ -130,6 +178,7 @@ export async function POST(req: Request) {
       apiKey: process.env.OPENROUTER_API_KEY,
     },
     streaming: true,
+    maxTokens: MAX_ANSWER_TOKENS,
   });
 
   // RAG-augmented system message
@@ -151,16 +200,40 @@ export async function POST(req: Request) {
 
   const chat_history = [systemMessage, ...messages];
 
-  const stream = await model.stream(chat_history);
+  // Stops the paid request when the visitor leaves or the answer is too long.
+  // Cancelling the response only works once it has started, so req.signal
+  // covers a visitor who leaves before that.
+  const upstream = new AbortController();
+  const signal = AbortSignal.any([req.signal, upstream.signal]);
+  let stream: Awaited<ReturnType<typeof model.stream>>;
+  try {
+    stream = await model.stream(chat_history, { signal });
+  } catch (error) {
+    if (!req.signal.aborted) throw error;
+    return new NextResponse(null, { status: 499 }); // Nobody is left to read it.
+  }
 
   const encoder = new TextEncoder();
 
   const readable = new ReadableStream({
     async pull(controller) {
-      for await (const chunk of stream) {
-        controller.enqueue(encoder.encode(chunk.text));
+      let remaining = MAX_ANSWER_CHARS;
+      try {
+        for await (const chunk of stream) {
+          const text = chunk.text.slice(0, remaining);
+          controller.enqueue(encoder.encode(text));
+          remaining -= text.length;
+          if (remaining === 0) break;
+        }
+        controller.close();
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      } finally {
+        upstream.abort();
       }
-      controller.close();
+    },
+    cancel() {
+      upstream.abort();
     },
   });
 

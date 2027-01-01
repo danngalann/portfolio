@@ -7,7 +7,14 @@
     "viewProject": "Ver proyecto"
   },
   "chat": {
-    "start": "Pregunta lo que quieras sobre mi experiencia"
+    "start": "Pregunta lo que quieras sobre mi experiencia",
+    "errors": {
+      "message_too_long": "El mensaje es demasiado largo. Usa menos de 1000 caracteres.",
+      "conversation_too_long": "Esta conversación ha alcanzado su longitud máxima. Recarga la página para empezar otra.",
+      "visitor_limit": "Has hecho muchas preguntas en poco tiempo. Vuelve a intentarlo más tarde.",
+      "daily_limit": "El chat ha alcanzado su límite de hoy. Vuelve mañana.",
+      "generic": "Algo ha fallado. Vuelve a intentarlo en un momento."
+    }
   },
   "navbar": {
     "experience": "Experiencia",

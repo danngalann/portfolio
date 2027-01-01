@@ -11,6 +11,7 @@ export default function ChatbotInterface() {
     { role: "user" | "assistant"; content: string }[]
   >([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
 
@@ -43,6 +44,7 @@ export default function ChatbotInterface() {
 
     const userMsg = input;
     setInput("");
+    setError(null);
 
     const updatedMessages = [
       ...messages,
@@ -58,10 +60,25 @@ export default function ChatbotInterface() {
     const res = await fetch("/api/chat/stream", {
       method: "POST",
       body: JSON.stringify({ messages: updatedMessages, lang: locale }),
-    });
+    }).catch(() => null);
 
     // Hide loading and add empty assistant message
     setIsLoading(false);
+
+    if (!res?.ok) {
+      // Take the unanswered question out of the history and let the visitor
+      // edit or resend it.
+      const code = await res
+        ?.json()
+        .then((body) => body?.error)
+        .catch(() => null);
+      const errors: Record<string, string> = dict.chat.errors;
+      setError(errors[code] ?? errors.generic);
+      setMessages(messages);
+      setInput((current) => current || userMsg);
+      return;
+    }
+
     setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
 
     const reader = res.body!.getReader();
@@ -182,6 +199,12 @@ export default function ChatbotInterface() {
               </button>
             ))}
           </div>
+        )}
+
+        {error && (
+          <p role="alert" className="mb-3 text-sm text-gray-400">
+            {error}
+          </p>
         )}
 
         <div className="flex gap-2 sm:gap-3 max-w-full">

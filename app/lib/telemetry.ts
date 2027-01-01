@@ -52,9 +52,14 @@ export function parseUserAgent(ua: string): ParsedUserAgent {
   return { browser, browser_version, os, device };
 }
 
+/**
+ * Caddy is the only proxy. It replaces any X-Forwarded-For sent by the visitor
+ * with the address it saw, so the last entry is the one to trust. It passes
+ * X-Real-IP and Forwarded through unchanged: anyone can forge those.
+ */
 export function clientIp(headers: Headers): string {
-  const forwarded = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || headers.get("x-real-ip") || "unknown";
+  const forwarded = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return forwarded || "unknown";
 }
 
 export function visitorId(ip: string, ua: string): string {
