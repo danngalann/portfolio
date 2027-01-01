@@ -13,7 +13,7 @@ services:
       - weaviate_data_prod:/var/lib/weaviate
     restart: always
     networks:
-      - portfolio-network
+      - zone-portfolio-db
 
   weaviate-init:
     build:
@@ -29,7 +29,7 @@ services:
     depends_on:
       - weaviate
     networks:
-      - portfolio-network
+      - zone-portfolio-db
     restart: "no"
 
   portfolio:
@@ -54,14 +54,16 @@ services:
       - weaviate-init
     restart: always
     networks:
-      - portfolio-network
-      - proxy
+      - zone-portfolio-db
+      - zone-portfolio
 
 networks:
-  portfolio-network:
-  proxy:
+  zone-portfolio-db:
     external: true
-    name: proxy
+    name: zone-portfolio-db
+  zone-portfolio:
+    external: true
+    name: zone-portfolio
 
 volumes:
   weaviate_data_prod:
